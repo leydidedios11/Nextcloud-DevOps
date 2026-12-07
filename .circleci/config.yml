@@ -9,6 +9,9 @@ jobs:
     steps:
       - checkout
 
+      # --------------------------------------------------
+      # 1. PREPARACION DEL ENTORNO
+      # --------------------------------------------------
       - setup_remote_docker
 
       - run:
@@ -16,12 +19,22 @@ jobs:
           command: |
             set -eu
 
+            echo "=================================================="
+            echo "PREPARACION DEL ENTORNO DOCKER"
+            echo "=================================================="
+
             echo "===== VERSION DE DOCKER ====="
             docker version
 
             echo "===== VERSION DE DOCKER COMPOSE ====="
             docker compose version
 
+            echo "===== INFORMACION DEL MOTOR DOCKER ====="
+            docker info
+
+      # --------------------------------------------------
+      # 2. CONSTRUCCION Y VERSIONAMIENTO DE IMAGENES
+      # --------------------------------------------------
       - run:
           name: Construir imagenes Docker versionadas
           command: |
@@ -31,24 +44,39 @@ jobs:
             export PROJECT_NAME="nextcloud-circleci-${CIRCLE_BUILD_NUM}"
             export IMAGE_TAG="1.0.${CIRCLE_BUILD_NUM}"
 
-            echo "===== INFORMACION DE CONSTRUCCION ====="
+            echo "=================================================="
+            echo "INFORMACION DE CONSTRUCCION"
+            echo "=================================================="
+            echo "Servicio: CircleCI"
+            echo "Proyecto: ${PROJECT_NAME}"
             echo "Numero de ejecucion: ${CIRCLE_BUILD_NUM}"
             echo "Commit: ${CIRCLE_SHA1}"
+            echo "Rama: ${CIRCLE_BRANCH}"
             echo "Etiqueta de imagen: ${IMAGE_TAG}"
 
-            echo "===== CONSTRUCCION DE NEXTCLOUD Y MARIADB ====="
+            echo "===== VALIDACION DE CONFIGURACION COMPOSE ====="
+            docker compose -p "$PROJECT_NAME" config --quiet
 
+            echo "===== CONSTRUCCION DE NEXTCLOUD Y MARIADB ====="
             docker compose -p "$PROJECT_NAME" build db app
 
             echo "===== VERIFICACION DE IMAGENES GENERADAS ====="
 
             docker image inspect \
               "nextcloud-custom:${IMAGE_TAG}" \
+              --format 'Imagen Nextcloud: {{.RepoTags}}'
+
+            docker image inspect \
               "nextcloud-mariadb-custom:${IMAGE_TAG}" \
-              --format '{{.RepoTags}}'
+              --format 'Imagen MariaDB: {{.RepoTags}}'
 
-            echo "IMAGENES CONSTRUIDAS Y VERSIONADAS CORRECTAMENTE."
+            echo "===== IMAGENES CONSTRUIDAS CORRECTAMENTE ====="
+            echo "Nextcloud: nextcloud-custom:${IMAGE_TAG}"
+            echo "MariaDB: nextcloud-mariadb-custom:${IMAGE_TAG}"
 
+      # --------------------------------------------------
+      # 3. INICIO DE SERVICIOS Y PRUEBAS AUTOMATIZADAS
+      # --------------------------------------------------
       - run:
           name: Iniciar servicios y ejecutar pruebas automatizadas
           command: |
@@ -59,17 +87,47 @@ jobs:
             export IMAGE_TAG="1.0.${CIRCLE_BUILD_NUM}"
 
             cleanup() {
-              echo "===== LIMPIEZA DE RECURSOS TEMPORALES ====="
-              docker compose -p "$PROJECT_NAME" down --volumes --remove-orphans || true
+              echo "=================================================="
+              echo "LIMPIEZA DE RECURSOS TEMPORALES"
+              echo "=================================================="
+
+              docker compose -p "$PROJECT_NAME" down \
+                --volumes \
+                --remove-orphans || true
+            }
+
+            show_logs() {
+              echo "===== DIAGNOSTICO DE SERVICIOS ====="
+              docker compose -p "$PROJECT_NAME" ps || true
+              docker compose -p "$PROJECT_NAME" logs --no-color || true
+            }
+
+            on_error() {
+              echo "=================================================="
+              echo "ERROR: UNA VALIDACION DEL PIPELINE FALLO"
+              echo "=================================================="
+              show_logs
             }
 
             trap cleanup EXIT
+            trap on_error ERR
 
-            echo "===== INICIANDO SERVICIOS ====="
+            echo "=================================================="
+            echo "INICIANDO SERVICIOS"
+            echo "=================================================="
 
             docker compose -p "$PROJECT_NAME" up -d
 
-            echo "===== PRUEBA 1: DISPONIBILIDAD DE MARIADB ====="
+            echo "===== ESTADO INICIAL DE LOS SERVICIOS ====="
+            docker compose -p "$PROJECT_NAME" ps
+
+            # --------------------------------------------------
+            # PRUEBA 1: DISPONIBILIDAD DE MARIADB
+            # --------------------------------------------------
+
+            echo "=================================================="
+            echo "PRUEBA 1: DISPONIBILIDAD DE MARIADB"
+            echo "=================================================="
 
             DB_READY=0
 
@@ -80,7 +138,7 @@ jobs:
                 break
               fi
 
-              echo "MariaDB aun no esta lista. Intento $i de 30."
+              echo "MariaDB aun no esta lista. Intento ${i} de 30."
               sleep 5
             done
 
@@ -90,9 +148,16 @@ jobs:
               exit 1
             fi
 
-            echo "PRUEBA 1 EXITOSA: MariaDB esta saludable."
+            echo "RESULTADO: PRUEBA 1 EXITOSA."
+            echo "MariaDB se encuentra disponible y saludable."
 
-            echo "===== VALIDACION DEL CONTROLADOR PDO MYSQL ====="
+            # --------------------------------------------------
+            # VALIDACION DEL CONTROLADOR PDO MYSQL
+            # --------------------------------------------------
+
+            echo "=================================================="
+            echo "VALIDACION DEL CONTROLADOR PDO MYSQL"
+            echo "=================================================="
 
             docker compose -p "$PROJECT_NAME" exec -T app php -r '
             if (!extension_loaded("pdo_mysql")) {
@@ -100,10 +165,16 @@ jobs:
                 exit(1);
             }
 
-            echo "Controlador PDO MySQL disponible." . PHP_EOL;
+            echo "RESULTADO: Controlador PDO MySQL disponible." . PHP_EOL;
             '
 
-            echo "===== PRUEBA 2: COMUNICACION ENTRE SERVICIOS ====="
+            # --------------------------------------------------
+            # PRUEBA 2: COMUNICACION ENTRE SERVICIOS
+            # --------------------------------------------------
+
+            echo "=================================================="
+            echo "PRUEBA 2: COMUNICACION ENTRE NEXTCLOUD Y MARIADB"
+            echo "=================================================="
 
             docker compose -p "$PROJECT_NAME" exec -T app php -r '
             $host = getenv("MYSQL_HOST");
@@ -132,26 +203,36 @@ jobs:
                     throw new RuntimeException("Resultado inesperado.");
                 }
 
-                echo "PRUEBA 2 EXITOSA: Conexion entre Nextcloud y MariaDB mediante el servicio db." . PHP_EOL;
+                echo "RESULTADO: PRUEBA 2 EXITOSA." . PHP_EOL;
+                echo "Conexion entre Nextcloud y MariaDB verificada." . PHP_EOL;
 
             } catch (Throwable $e) {
-                fwrite(STDERR, "ERROR de conexion con MariaDB: " . $e->getMessage() . PHP_EOL);
+                fwrite(
+                    STDERR,
+                    "ERROR de conexion con MariaDB: " . $e->getMessage() . PHP_EOL
+                );
                 exit(1);
             }
             '
 
-            echo "===== PRUEBA 3: INSTALACION DE NEXTCLOUD ====="
+            # --------------------------------------------------
+            # PRUEBA 3: INSTALACION DE NEXTCLOUD
+            # --------------------------------------------------
+
+            echo "=================================================="
+            echo "PRUEBA 3: INSTALACION DE NEXTCLOUD"
+            echo "=================================================="
 
             APP_READY=0
 
             for i in $(seq 1 36); do
               if docker compose -p "$PROJECT_NAME" exec -T app \
-                php occ status | grep -q "installed: true"; then
+                php occ status 2>/dev/null | grep -q "installed: true"; then
                 APP_READY=1
                 break
               fi
 
-              echo "Nextcloud aun no esta instalado. Intento $i de 36."
+              echo "Nextcloud aun no esta instalado. Intento ${i} de 36."
               sleep 5
             done
 
@@ -161,22 +242,47 @@ jobs:
               exit 1
             fi
 
-            echo "PRUEBA 3 EXITOSA: Nextcloud esta instalado y operativo."
+            echo "RESULTADO: PRUEBA 3 EXITOSA."
+            echo "Nextcloud se encuentra instalado y operativo."
 
-            echo "===== ESTADO FINAL DE LOS SERVICIOS ====="
+            # --------------------------------------------------
+            # 4. RESULTADO FINAL
+            # --------------------------------------------------
+
+            echo "=================================================="
+            echo "ESTADO FINAL DE LOS SERVICIOS"
+            echo "=================================================="
 
             docker compose -p "$PROJECT_NAME" ps
 
-            echo "TODAS LAS PRUEBAS FINALIZARON CORRECTAMENTE."
+            echo "=================================================="
+            echo "RESUMEN DE VALIDACIONES"
+            echo "=================================================="
+            echo "PRUEBA 1: MariaDB saludable - EXITOSA"
+            echo "VALIDACION: Controlador PDO MySQL - EXITOSA"
+            echo "PRUEBA 2: Comunicacion entre servicios - EXITOSA"
+            echo "PRUEBA 3: Instalacion de Nextcloud - EXITOSA"
+            echo "ETIQUETAS: Imagenes Docker versionadas - ${IMAGE_TAG}"
+            echo "RESULTADO GENERAL: TODAS LAS PRUEBAS EXITOSAS"
 
+      # --------------------------------------------------
+      # 4. TRAZABILIDAD DE LA EJECUCION
+      # --------------------------------------------------
       - run:
           name: Registrar identificacion de la ejecucion
           command: |
-            echo "===== TRAZABILIDAD DEL PIPELINE ====="
+            set -eu
+
+            echo "=================================================="
+            echo "TRAZABILIDAD DEL PIPELINE"
+            echo "=================================================="
             echo "Servicio: CircleCI"
+            echo "Proyecto: Nextcloud-DevOps"
+            echo "Rama: ${CIRCLE_BRANCH}"
             echo "Build: ${CIRCLE_BUILD_NUM}"
             echo "Commit: ${CIRCLE_SHA1}"
             echo "Etiqueta de imagen: 1.0.${CIRCLE_BUILD_NUM}"
+            echo "Estado: EJECUCION COMPLETADA"
 
 workflows:
   nextcloud-ci:
