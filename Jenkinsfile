@@ -169,15 +169,16 @@ pipeline {
 
     post {
         always {
-            echo 'Limpiando los recursos temporales de esta ejecucion'
+            echo 'Finalizando ejecucion del pipeline.'
 
-            sh '''
-                set +x
-
-                if ! docker compose -p "$PROJECT_NAME" down --volumes --remove-orphans; then
-                    echo "ADVERTENCIA: La limpieza de recursos reporto un problema."
-                fi
-            '''
+            script {
+                if (env.PROJECT_NAME?.trim()) {
+                    sh '''
+                        docker compose -p "$PROJECT_NAME" down \
+                            --volumes --remove-orphans || true
+                    '''
+                }
+            }
         }
 
         success {
