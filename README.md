@@ -222,3 +222,9 @@ Actualizacion de documentacion para validar la ejecucion automatica del Pipeline
 
 
 Validación final de integración continua mediante Jenkins, GitHub Actions y CircleCI.
+## Integración continua con Jenkins
+
+El proyecto cuenta con un proceso de integración continua
+configurado en Jenkins mediante Poll SCM para detectar
+cambios en el repositorio y ejecutar automáticamente
+las actividades de construcción y validación.
