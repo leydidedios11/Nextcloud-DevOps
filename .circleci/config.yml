@@ -1,0 +1,184 @@
+
+version: 2.1
+
+jobs:
+  build-and-test:
+    docker:
+      - image: cimg/base:stable
+
+    steps:
+      - checkout
+
+      - setup_remote_docker
+
+      - run:
+          name: Preparar entorno Docker
+          command: |
+            set -eu
+
+            echo "===== VERSION DE DOCKER ====="
+            docker version
+
+            echo "===== VERSION DE DOCKER COMPOSE ====="
+            docker compose version
+
+      - run:
+          name: Construir imagenes Docker versionadas
+          command: |
+            set +x
+            set -eu
+
+            export PROJECT_NAME="nextcloud-circleci-${CIRCLE_BUILD_NUM}"
+            export IMAGE_TAG="1.0.${CIRCLE_BUILD_NUM}"
+
+            echo "===== INFORMACION DE CONSTRUCCION ====="
+            echo "Numero de ejecucion: ${CIRCLE_BUILD_NUM}"
+            echo "Commit: ${CIRCLE_SHA1}"
+            echo "Etiqueta de imagen: ${IMAGE_TAG}"
+
+            echo "===== CONSTRUCCION DE NEXTCLOUD Y MARIADB ====="
+
+            docker compose -p "$PROJECT_NAME" build db app
+
+            echo "===== VERIFICACION DE IMAGENES GENERADAS ====="
+
+            docker image inspect \
+              "nextcloud-custom:${IMAGE_TAG}" \
+              "nextcloud-mariadb-custom:${IMAGE_TAG}" \
+              --format '{{.RepoTags}}'
+
+            echo "IMAGENES CONSTRUIDAS Y VERSIONADAS CORRECTAMENTE."
+
+      - run:
+          name: Iniciar servicios y ejecutar pruebas automatizadas
+          command: |
+            set +x
+            set -eu
+
+            export PROJECT_NAME="nextcloud-circleci-${CIRCLE_BUILD_NUM}"
+            export IMAGE_TAG="1.0.${CIRCLE_BUILD_NUM}"
+
+            cleanup() {
+              echo "===== LIMPIEZA DE RECURSOS TEMPORALES ====="
+              docker compose -p "$PROJECT_NAME" down --volumes --remove-orphans || true
+            }
+
+            trap cleanup EXIT
+
+            echo "===== INICIANDO SERVICIOS ====="
+
+            docker compose -p "$PROJECT_NAME" up -d
+
+            echo "===== PRUEBA 1: DISPONIBILIDAD DE MARIADB ====="
+
+            DB_READY=0
+
+            for i in $(seq 1 30); do
+              if docker compose -p "$PROJECT_NAME" exec -T db \
+                healthcheck.sh --connect --innodb_initialized; then
+                DB_READY=1
+                break
+              fi
+
+              echo "MariaDB aun no esta lista. Intento $i de 30."
+              sleep 5
+            done
+
+            if [ "$DB_READY" -ne 1 ]; then
+              echo "ERROR: MariaDB no alcanzo el estado saludable."
+              docker compose -p "$PROJECT_NAME" logs db
+              exit 1
+            fi
+
+            echo "PRUEBA 1 EXITOSA: MariaDB esta saludable."
+
+            echo "===== VALIDACION DEL CONTROLADOR PDO MYSQL ====="
+
+            docker compose -p "$PROJECT_NAME" exec -T app php -r '
+            if (!extension_loaded("pdo_mysql")) {
+                fwrite(STDERR, "ERROR: PDO MySQL no esta disponible." . PHP_EOL);
+                exit(1);
+            }
+
+            echo "Controlador PDO MySQL disponible." . PHP_EOL;
+            '
+
+            echo "===== PRUEBA 2: COMUNICACION ENTRE SERVICIOS ====="
+
+            docker compose -p "$PROJECT_NAME" exec -T app php -r '
+            $host = getenv("MYSQL_HOST");
+            $database = getenv("MYSQL_DATABASE");
+            $user = getenv("MYSQL_USER");
+            $password = getenv("MYSQL_PASSWORD");
+
+            try {
+                $dsn = "mysql:host=" . $host .
+                       ";dbname=" . $database .
+                       ";charset=utf8mb4";
+
+                $db = new PDO(
+                    $dsn,
+                    $user,
+                    $password,
+                    [
+                        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                        PDO::ATTR_TIMEOUT => 10
+                    ]
+                );
+
+                $result = $db->query("SELECT 1")->fetchColumn();
+
+                if ((int) $result !== 1) {
+                    throw new RuntimeException("Resultado inesperado.");
+                }
+
+                echo "PRUEBA 2 EXITOSA: Conexion entre Nextcloud y MariaDB mediante el servicio db." . PHP_EOL;
+
+            } catch (Throwable $e) {
+                fwrite(STDERR, "ERROR de conexion con MariaDB: " . $e->getMessage() . PHP_EOL);
+                exit(1);
+            }
+            '
+
+            echo "===== PRUEBA 3: INSTALACION DE NEXTCLOUD ====="
+
+            APP_READY=0
+
+            for i in $(seq 1 36); do
+              if docker compose -p "$PROJECT_NAME" exec -T app \
+                php occ status | grep -q "installed: true"; then
+                APP_READY=1
+                break
+              fi
+
+              echo "Nextcloud aun no esta instalado. Intento $i de 36."
+              sleep 5
+            done
+
+            if [ "$APP_READY" -ne 1 ]; then
+              echo "ERROR: Nextcloud no completo su inicializacion."
+              docker compose -p "$PROJECT_NAME" logs app
+              exit 1
+            fi
+
+            echo "PRUEBA 3 EXITOSA: Nextcloud esta instalado y operativo."
+
+            echo "===== ESTADO FINAL DE LOS SERVICIOS ====="
+
+            docker compose -p "$PROJECT_NAME" ps
+
+            echo "TODAS LAS PRUEBAS FINALIZARON CORRECTAMENTE."
+
+      - run:
+          name: Registrar identificacion de la ejecucion
+          command: |
+            echo "===== TRAZABILIDAD DEL PIPELINE ====="
+            echo "Servicio: CircleCI"
+            echo "Build: ${CIRCLE_BUILD_NUM}"
+            echo "Commit: ${CIRCLE_SHA1}"
+            echo "Etiqueta de imagen: 1.0.${CIRCLE_BUILD_NUM}"
+
+workflows:
+  nextcloud-ci:
+    jobs:
+      - build-and-test
