@@ -246,7 +246,7 @@ jobs:
             echo "Nextcloud se encuentra instalado y operativo."
 
             # --------------------------------------------------
-            # 4. RESULTADO FINAL
+            # 4. RESULTADO FINAL DE LAS PRUEBAS
             # --------------------------------------------------
 
             echo "=================================================="
@@ -266,7 +266,88 @@ jobs:
             echo "RESULTADO GENERAL: TODAS LAS PRUEBAS EXITOSAS"
 
       # --------------------------------------------------
-      # 4. TRAZABILIDAD DE LA EJECUCION
+      # 5. PUBLICACION DE IMAGENES EN DOCKER HUB
+      # --------------------------------------------------
+      - run:
+          name: Publicar imagenes versionadas en Docker Hub
+          command: |
+            set +x
+            set -eu
+
+            export IMAGE_TAG="1.0.${CIRCLE_BUILD_NUM}"
+
+            : "${DOCKERHUB_USERNAME:?Falta configurar DOCKERHUB_USERNAME}"
+            : "${DOCKERHUB_TOKEN:?Falta configurar DOCKERHUB_TOKEN}"
+
+            echo "=================================================="
+            echo "PUBLICACION DE IMAGENES EN DOCKER HUB"
+            echo "=================================================="
+            echo "Cuenta Docker Hub: ${DOCKERHUB_USERNAME}"
+            echo "Build: ${CIRCLE_BUILD_NUM}"
+            echo "Commit: ${CIRCLE_SHA1}"
+            echo "Version: ${IMAGE_TAG}"
+
+            echo "===== AUTENTICACION EN DOCKER HUB ====="
+
+            printf '%s' "$DOCKERHUB_TOKEN" | \
+              docker login \
+                --username "$DOCKERHUB_USERNAME" \
+                --password-stdin
+
+            echo "===== ETIQUETADO DE IMAGEN NEXTCLOUD ====="
+
+            docker tag \
+              "nextcloud-custom:${IMAGE_TAG}" \
+              "${DOCKERHUB_USERNAME}/nextcloud-custom:${IMAGE_TAG}"
+
+            docker tag \
+              "nextcloud-custom:${IMAGE_TAG}" \
+              "${DOCKERHUB_USERNAME}/nextcloud-custom:latest"
+
+            echo "===== ETIQUETADO DE IMAGEN MARIADB ====="
+
+            docker tag \
+              "nextcloud-mariadb-custom:${IMAGE_TAG}" \
+              "${DOCKERHUB_USERNAME}/nextcloud-mariadb-custom:${IMAGE_TAG}"
+
+            docker tag \
+              "nextcloud-mariadb-custom:${IMAGE_TAG}" \
+              "${DOCKERHUB_USERNAME}/nextcloud-mariadb-custom:latest"
+
+            echo "===== PUBLICANDO NEXTCLOUD ====="
+
+            docker push \
+              "${DOCKERHUB_USERNAME}/nextcloud-custom:${IMAGE_TAG}"
+
+            docker push \
+              "${DOCKERHUB_USERNAME}/nextcloud-custom:latest"
+
+            echo "===== PUBLICANDO MARIADB ====="
+
+            docker push \
+              "${DOCKERHUB_USERNAME}/nextcloud-mariadb-custom:${IMAGE_TAG}"
+
+            docker push \
+              "${DOCKERHUB_USERNAME}/nextcloud-mariadb-custom:latest"
+
+            echo "===== VERIFICACION DE IMAGENES PUBLICADAS ====="
+
+            docker manifest inspect \
+              "${DOCKERHUB_USERNAME}/nextcloud-custom:${IMAGE_TAG}"
+
+            docker manifest inspect \
+              "${DOCKERHUB_USERNAME}/nextcloud-mariadb-custom:${IMAGE_TAG}"
+
+            echo "=================================================="
+            echo "PUBLICACION COMPLETADA"
+            echo "NEXTCLOUD: ${DOCKERHUB_USERNAME}/nextcloud-custom:${IMAGE_TAG}"
+            echo "MARIADB: ${DOCKERHUB_USERNAME}/nextcloud-mariadb-custom:${IMAGE_TAG}"
+            echo "ETIQUETAS ADICIONALES: latest"
+            echo "RESULTADO: IMAGENES PUBLICADAS EN DOCKER HUB"
+            echo "=================================================="
+
+      # --------------------------------------------------
+      # 6. TRAZABILIDAD DE LA EJECUCION
       # --------------------------------------------------
       - run:
           name: Registrar identificacion de la ejecucion
