@@ -228,3 +228,9 @@ El proyecto cuenta con un proceso de integración continua
 configurado en Jenkins mediante Poll SCM para detectar
 cambios en el repositorio y ejecutar automáticamente
 las actividades de construcción y validación.
+
+### Prueba de integración continua – Sustentación final
+
+Se realiza una prueba de actualización de la documentación para verificar la integración de los tres servicios de automatización del proyecto: GitHub Actions, CircleCI y Jenkins.
+
+El objetivo es comprobar la detección de cambios en el repositorio, la ejecución de los pipelines, la construcción de imágenes Docker y las validaciones automatizadas.
